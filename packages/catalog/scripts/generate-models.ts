@@ -574,13 +574,20 @@ async function generateModels(selectedProvider?: string) {
 	const bundledModelsDevModels = modelsDevModels.filter(model => !authoritativeCatalogProviders.has(model.provider));
 	// getGitLabDuoModels returns built models; project back to spec stage for the bundle.
 	const gitLabDuoModels = getGitLabDuoModels().map(model => toModelSpec(model));
-	// Combine models. stencil.so has priority unless a provider's successful endpoint
+	// Combine models (models.dev generally has priority; UPB is an exception because
+	// ai-chat exposes its catalog dynamically and models.dev does not know UPB's
+	// dot-prefixed IDs). stencil.so has priority unless a provider's successful endpoint
 	// discovery is authoritative; those endpoint snapshots replace stencil.so rows.
 	// `exclude-models` filters upstream rows as they enter (here, special
 	// discovery, previous snapshot); authored seed rows never pass through it, so
 	// a family exclusion cannot drop a provider's own seeded row.
 	let allModels = applyGlobalModelsDevFallback(
-		filterModelsDevCatalogRows([...bundledModelsDevModels, ...catalogProviderModels, ...gitLabDuoModels]),
+		filterModelsDevCatalogRows([
+			...catalogProviderModels.filter(model => model.provider === "upb"),
+			...bundledModelsDevModels,
+			...catalogProviderModels.filter(model => model.provider !== "upb"),
+			...gitLabDuoModels,
+		]),
 		modelsDevModels,
 	);
 
@@ -702,6 +709,14 @@ async function generateModels(selectedProvider?: string) {
 
 	for (const model of allModels) {
 		canonicalizeModelCompat(model);
+	}
+
+	// UPB AI Gateway and AI-Chat portal (both LiteLLM proxies) require reasoning.summary to surface reasoning tokens.
+	// Apply thinkingFormat compat to all UPB models since the proxy handles the parameter.
+	for (const model of allModels) {
+		if ((model.provider === "upb" || model.provider === "upb-gateway") && model.api === "openai-completions") {
+			model.compat = { ...model.compat, thinkingFormat: "litellm" };
+		}
 	}
 
 	// Group by provider and sort each provider's models

@@ -17,6 +17,7 @@ export const CUSTOM_LOGIN_HOOKS: Record<string, Lazy<LoginHook>> = {
 	"antigravity-cli": () => import("../oauth/antigravity-cli").then(module => module.loginAntigravityCli),
 	"google-ai-ultra": () => import("../oauth/google-ai-ultra").then(module => module.loginGoogleAiUltra),
 	"kiro-login": () => import("../oauth/kiro").then(module => module.loginKiroHook),
+	upb: () => import("../oauth/upb").then(module => module.loginUPB),
 };
 export const CUSTOM_REFRESH_HOOKS: Record<string, Lazy<RefreshHook>> = {
 	"github-copilot": () => import("../oauth/github-copilot").then(module => module.refreshGitHubCopilotHook),
