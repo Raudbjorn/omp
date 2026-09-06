@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed native addon bindings build on NixOS: static vendored Opus (matching the shipped bazel addons), a CMake policy override and project-local toolchain file for CMake 4.x, and bindgen header paths from the active Nix profile.
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
