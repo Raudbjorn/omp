@@ -1,0 +1,166 @@
+name: Fork Linux CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_npm:
+        description: "Skip npm publish"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/bun-install
+      - name: Type check workspace
+        run: bun run ci:check:full
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            arch: x64
+            variants: baseline modern
+            rust_checks: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Install repository Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+      - uses: ./.github/actions/bun-install
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+      - name: Rust checks
+        run: bun run check:rs
+      - name: Build native addons
+        uses: ./.github/actions/bazel-natives
+        with:
+          targets: linux-x64-baseline linux-x64-modern
+          cache-scope: fork-linux
+      - name: Upload native addon(s)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-natives-${{ matrix.platform }}-${{ matrix.arch }}
+          path: packages/natives/native/pi_natives.${{ matrix.platform }}-${{ matrix.arch }}*.node
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+      - uses: ./.github/actions/bun-install
+      - name: Install repository Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep imagemagick
+          sudo ln -s $(which fdfind) /usr/local/bin/fd
+          sudo ln -sf /usr/bin/convert /usr/local/bin/magick
+      - run: bun run build:native
+      - name: Test workspace
+        run: bun run ci:test:full
+      - name: CLI smoke test
+        run: bun run ci:test:smoke
+
+  install_methods:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: ./.github/actions/bun-install
+      - name: Install repository Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep imagemagick
+          sudo ln -s $(which fdfind) /usr/local/bin/fd
+          sudo ln -sf /usr/bin/convert /usr/local/bin/magick
+      - name: Install method smoke tests
+        run: bun run ci:test:install-methods
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, native, test, install_methods]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: ./.github/actions/bun-install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Download native addons
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pi-natives-*
+          path: packages/natives/native
+          merge-multiple: true
+      - name: Build binaries
+        run: bun run ci:release:build-binaries --targets linux-x64
+      - name: Smoke release binary
+        run: |
+          runtime_dir="$RUNNER_TEMP/omp-runtime-linux-x64"
+          rm -rf "$runtime_dir"
+          mkdir -p "$runtime_dir/home" "$runtime_dir/xdg"
+          HOME="$runtime_dir/home" XDG_DATA_HOME="$runtime_dir/xdg" packages/coding-agent/binaries/omp-linux-x64 --smoke-test
+      - name: Stage native addons for release
+        run: cp packages/natives/native/*.node packages/coding-agent/binaries/
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packages/coding-agent/binaries/*
+          generate_release_notes: true
+      - name: Publish to npm
+        if: ${{ !inputs.skip_npm }}
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun run ci:release:publish

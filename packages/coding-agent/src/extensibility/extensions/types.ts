@@ -657,6 +657,7 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
 	 *  serializers preserve an explicit `strict: false` on the wire (#4336/#4340). */
 	strict?: boolean;
 	/** MCP server name for discovery/search metadata when this tool fronts an MCP server. */
+	noBox?: boolean;
 	mcpServerName?: string;
 	/** Original MCP tool name for discovery/search metadata. */
 	mcpToolName?: string;

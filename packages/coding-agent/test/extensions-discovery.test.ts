@@ -11,6 +11,7 @@ import {
 	loadExtensions,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
 import { discoverSessionExtensionPaths } from "@oh-my-pi/pi-coding-agent/sdk";
+import { getExtensionNameFromPath } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { getProjectAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import { filterUserScoped } from "./utils/filter-user-extensions";
 
@@ -855,5 +856,32 @@ describe("extensions discovery", () => {
 		} finally {
 			for (const spy of spies) spy.mockRestore();
 		}
+	});
+});
+
+describe("getExtensionNameFromPath", () => {
+	it("derives name from filename for direct files", () => {
+		expect(getExtensionNameFromPath("/x/foo.ts")).toBe("foo");
+		expect(getExtensionNameFromPath("/x/bar.js")).toBe("bar");
+	});
+
+	it("derives name from parent dir for index files", () => {
+		expect(getExtensionNameFromPath("/x/my-ext/index.ts")).toBe("my-ext");
+		expect(getExtensionNameFromPath("/x/my-ext/index.js")).toBe("my-ext");
+	});
+
+	it("derives name from grandparent dir when index is nested in a container dir", () => {
+		expect(getExtensionNameFromPath("/x/my-pkg/src/index.ts")).toBe("my-pkg");
+		expect(getExtensionNameFromPath("/x/my-pkg/dist/index.js")).toBe("my-pkg");
+		expect(getExtensionNameFromPath("/x/my-pkg/build/index.ts")).toBe("my-pkg");
+		expect(getExtensionNameFromPath("/x/my-pkg/lib/index.js")).toBe("my-pkg");
+	});
+
+	it("falls back to parent dir for non-container nested index files", () => {
+		expect(getExtensionNameFromPath("/x/my-pkg/sub/index.ts")).toBe("sub");
+	});
+
+	it("handles windows-style separators", () => {
+		expect(getExtensionNameFromPath("C:\\x\\my-pkg\\src\\index.ts")).toBe("my-pkg");
 	});
 });

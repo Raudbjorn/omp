@@ -90,6 +90,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "resume now", started: true, synthetic: true });
@@ -107,6 +108,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput();
@@ -124,6 +126,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "continue goal", customType: "goal-continuation" });
@@ -151,6 +154,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "loop prompt" });
@@ -166,6 +170,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: true,
 		};
 		const input = createInput({ text: "interrupt now", streamingBehavior: "steer" });
@@ -184,6 +189,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: true,
 		};
 		const input = createInput({ text: "continue goal", customType: "goal-continuation" });
@@ -209,6 +215,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: true,
 		};
 		const input = createInput({ text: "loop prompt" });
@@ -230,6 +237,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => false),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "/void-cmd" });
@@ -250,6 +258,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "repeat me" });
@@ -269,6 +278,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => false),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "/other-cmd" });
@@ -290,6 +300,7 @@ describe("submitInteractiveInput", () => {
 				throw new Error("attachment too large");
 			}),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "failing body" });
@@ -312,6 +323,7 @@ describe("submitInteractiveInput", () => {
 				throw new Error("attachment too large");
 			}),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "/other-cmd" });
@@ -333,6 +345,7 @@ describe("submitInteractiveInput", () => {
 		const session = {
 			prompt: vi.fn(async () => true),
 			promptCustomMessage: vi.fn(async () => true),
+			continueFromContext: vi.fn(async () => {}),
 			isStreaming: false,
 		};
 		const input = createInput({ text: "/skill:recap what changed" });

@@ -496,6 +496,13 @@ describe("pickDefaultAvailableModel", () => {
 });
 
 describe("parseModelPattern", () => {
+	test("excludes providers from automatic matching but honors explicit selections", () => {
+		const preferences = { excludeProviders: ["openai"] };
+		expect(parseModelPattern("gpt-4o", mockModels, preferences).model).toBeUndefined();
+		expect(parseModelPattern("openai/gpt-4o", mockModels, preferences).model?.provider).toBe("openai");
+		expect(parseModelPattern("openai/gpt", mockModels, preferences).model?.provider).toBe("openai");
+	});
+
 	describe("simple patterns without colons", () => {
 		test("exact match returns model with undefined thinking level", () => {
 			const result = parseModelPattern("claude-sonnet-4-5", allModels);

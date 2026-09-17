@@ -225,6 +225,27 @@ describe("Markdown component", () => {
 		});
 	});
 
+	describe("Code blocks", () => {
+		it("renders fenced code at the content left edge by default", () => {
+			const markdown = new Markdown(
+				`~~~typescript
+function example() {
+	return 1;
+}
+~~~`,
+				0,
+				0,
+				defaultMarkdownTheme,
+			);
+
+			const lines = markdown.render(80);
+			const plainLines = lines.map(line => line.replace(/\x1b\[[0-9;]*m/g, ""));
+
+			expect(plainLines.some(line => line.startsWith("function example() {"))).toBeTruthy();
+			expect(plainLines.some(line => line.startsWith("   return 1;"))).toBeTruthy();
+		});
+	});
+
 	describe("Tables", () => {
 		it("preserves ST-terminated OSC 8 links inside table cells", () => {
 			const st = "\x1b\\";
@@ -873,7 +894,7 @@ code block
 
 more text`,
 			];
-			const expectedLines = ["hello this is text", "", "```", "  code block", "```", "", "more text"];
+			const expectedLines = ["hello this is text", "", "```", "code block", "```", "", "more text"];
 
 			for (const text of cases) {
 				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
@@ -987,7 +1008,7 @@ more text`,
 			});
 
 			expect(seenSources).toEqual([invalidSource]);
-			expect(plainLines).toEqual(["```mermaid", "  flowchart TD", "    A --", "```"]);
+			expect(plainLines).toEqual(["```mermaid", "flowchart TD", "  A --", "```"]);
 		});
 	});
 
@@ -1355,7 +1376,7 @@ bar`,
 			const plainOutput = quotedLines.join("\n");
 
 			expect(plainOutput.includes("```js")).toBeTruthy();
-			expect(plainOutput.includes("console.log(1)")).toBeTruthy();
+			expect(plainLines).toContain("console.log(1)");
 			expect(plainOutput.includes("```")).toBeTruthy();
 			expect(output.includes("\x1b[35m")).toBeFalsy();
 			expect(output.includes("\x1b[3m")).toBeTruthy();

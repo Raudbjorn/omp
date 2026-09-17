@@ -5416,6 +5416,18 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"task.excludeProviders": {
+		type: "array",
+		default: ["openrouter"] as string[],
+		ui: {
+			tab: "tasks",
+			group: "Subagents",
+			label: "Exclude Providers",
+			description:
+				"Providers to exclude from model resolution. Models from these providers will never be selected automatically.",
+		},
+	},
+
 	"tasks.todoClearDelay": {
 		type: "number",
 		default: 60,
@@ -5501,6 +5513,19 @@ export const SETTINGS_SCHEMA = {
 			group: "Commands & Skills",
 			label: "Claude Project Commands",
 			description: "Load commands from .claude/commands/",
+		},
+	},
+
+	// Fork integration for hot reloading of native OMP commands/skills.
+	"commands.liveReloadMode": {
+		type: "enum",
+		values: ["omp", "none"] as const,
+		default: "none",
+		ui: {
+			tab: "tasks",
+			group: "Commands & Skills",
+			label: "OMP command/skill live reload",
+			description: "Watch native .omp roots and refresh commands/skills without restart",
 		},
 	},
 

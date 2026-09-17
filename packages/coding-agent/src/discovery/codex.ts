@@ -317,7 +317,8 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 	const projectCommandsDir = path.join(codexDir, "commands");
 
 	const transformCommand =
-		(level: "user" | "project") => (name: string, content: string, path: string, source: SourceMeta) => {
+		(level: "user" | "project") =>
+		(name: string, content: string, path: string, source: SourceMeta): SlashCommand => {
 			const { frontmatter, body } = parseFrontmatter(content, { source: path });
 			const commandName = frontmatter.name || name.replace(/\.md$/, "");
 			return {

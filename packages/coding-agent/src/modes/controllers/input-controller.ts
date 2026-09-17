@@ -3,6 +3,7 @@ import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import {
 	type AutocompleteProvider,
+	type EditorSubmitMetadata,
 	matchesKey,
 	parseSgrMouse,
 	type PasteOptions,
@@ -26,12 +27,12 @@ import { expandEmoticons } from "../../modes/emoji-autocomplete";
 import { materializeImageReferenceLinks, setCachedImageDimensions } from "../../modes/image-references";
 import { createPromptActionAutocompleteProvider } from "../../modes/prompt-action-autocomplete";
 import { parseQueueShorthand, splitQueuedMessages } from "../../modes/queue-input";
-import { invokeSkillCommandFromText, isKnownSkillCommand } from "../../modes/skill-command";
+import { buildSkillCommandPrompt, invokeSkillCommandFromText, isKnownSkillCommand } from "../../modes/skill-command";
 import type { InteractiveModeContext } from "../../modes/types";
 import manualContinuePrompt from "../../prompts/system/manual-continue.md" with { type: "text" };
 import { AgentRegistry } from "../../registry/agent-registry";
 import type { RestoredQueuedMessage } from "../../session/agent-session-types";
-import { USER_INTERRUPT_LABEL } from "../../session/messages";
+import { MULTI_BLOCK_TEXT_MESSAGE_TYPE, USER_INTERRUPT_LABEL } from "../../session/messages";
 import { PINNED_HUD_TOGGLE_ID } from "../composer";
 import { pickRecentFocusableAgentId } from "./session-focus-controller";
 import { executeBuiltinSlashCommand, lookupBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
@@ -93,6 +94,18 @@ export function shouldSkipHistory(slashText: string): boolean {
 	}
 	return false;
 }
+import { syncMultiBlockLiveChat } from "./multi-block/live-chat-sync";
+import { runMultiBlockSubmission } from "./multi-block-runner";
+import { executeBashShortcut, executePythonShortcut, parsePythonCommandInput } from "./shortcut-command-executor";
+
+const EXECUTE_INTENT_PASTE_UNAVAILABLE_STATUS =
+	"Clipboard text unavailable for execute-intent paste (use terminal paste for safe text)";
+
+/** True when the first submitted line was pasted with explicit "safe" intent,
+ *  meaning slash/bash/python shortcuts must be treated as literal user text. */
+function startsWithSafePasteIntent(metadata?: EditorSubmitMetadata): boolean {
+	return metadata?.lineIntents.some(entry => entry.line === 0 && entry.intent === "safe") ?? false;
+}
 
 interface Expandable {
 	setExpanded(expanded: boolean): void;
@@ -111,42 +124,6 @@ interface PasteTarget {
 
 function hasPasteText(value: unknown): value is PasteTarget {
 	return typeof value === "object" && value !== null && typeof (value as PasteTarget).pasteText === "function";
-}
-
-const SHELL_PROMPT_COMMAND_RE =
-	/^(?:\.{0,2}\/|~\/|cd(?:\s|$)|sudo(?:\s|$)|git(?:\s|$)|bun(?:\s|$)|npm(?:\s|$)|pnpm(?:\s|$)|yarn(?:\s|$)|node(?:\s|$)|python\d*(?:\s|$)|cargo(?:\s|$)|go(?:\s|$)|make(?:\s|$)|docker(?:\s|$)|kubectl(?:\s|$))/;
-const SHELL_PROMPT_OPERATOR_RE = /(?:^|\s)(?:&&|\|\||\||2>&1|[<>]{1,2})(?:\s|$)/;
-const OMP_STATUS_LINE_RE = /^\s*in:\s+\d+\s+out:\s+\d+(?:\s+cache\s+\S+)?\s+t:\s+\S+\s+tok\/s:\s+\S+/m;
-
-function looksLikePastedShellPrompt(code: string): boolean {
-	const firstLine = code.split("\n", 1)[0]?.trimStart() ?? "";
-	return (
-		SHELL_PROMPT_COMMAND_RE.test(firstLine) ||
-		SHELL_PROMPT_OPERATOR_RE.test(firstLine) ||
-		OMP_STATUS_LINE_RE.test(code)
-	);
-}
-
-function pythonCommandPrefixLength(trimmedText: string): 0 | 1 | 2 {
-	if (trimmedText.charCodeAt(0) !== 36 /* $ */) return 0;
-	if (trimmedText.charCodeAt(1) === 123 /* { */) return 0;
-
-	const prefixLength = trimmedText.charCodeAt(1) === 36 /* $ */ ? 2 : 1;
-	const next = trimmedText.charCodeAt(prefixLength);
-	if (Number.isNaN(next)) return prefixLength;
-	return next === 32 || next === 9 || next === 10 || next === 13 ? prefixLength : 0;
-}
-
-function parsePythonCommandInput(text: string): { code: string; isExcluded: boolean } | undefined {
-	const trimmed = text.trimStart();
-	const prefixLength = pythonCommandPrefixLength(trimmed);
-	if (prefixLength === 0) return undefined;
-	const code = trimmed.slice(prefixLength).trim();
-	if (prefixLength === 1 && looksLikePastedShellPrompt(code)) return undefined;
-	return {
-		code,
-		isExcluded: prefixLength === 2,
-	};
 }
 
 /** Wrap pasted text in `<attachment>` tags so the model treats it as one quoted block. */
@@ -611,6 +588,9 @@ export class InputController {
 		for (const key of planModeKeys) {
 			this.ctx.editor.setCustomKeyHandler(key, () => void this.ctx.handlePlanModeCommand());
 		}
+		for (const key of this.ctx.keybindings.getKeys("app.clipboard.pasteExec")) {
+			this.ctx.editor.setCustomKeyHandler(key, () => void this.handleExecuteIntentPaste());
+		}
 
 		for (const key of this.ctx.keybindings.getKeys("app.session.new")) {
 			this.ctx.editor.setCustomKeyHandler(key, () => this.ctx.handleClearCommand());
@@ -861,9 +841,10 @@ export class InputController {
 	}
 
 	setupEditorSubmitHandler(): void {
-		this.ctx.editor.onSubmit = async (text: string) => {
+		this.ctx.editor.onSubmit = async (text: string, metadata?: EditorSubmitMetadata) => {
 			text = this.#compactDraftImages(text.trim());
 			const hasPendingImages = this.ctx.editor.pendingImages.length > 0;
+			const safePasteIntent = startsWithSafePasteIntent(metadata);
 			if ((!isSettingsInitialized() || settings.get("emojiAutocomplete")) && text) text = expandEmoticons(text);
 
 			// Focused subagent session: the editor is a plain chat box for it.
@@ -949,7 +930,7 @@ export class InputController {
 
 			if (!text && !hasInputImages) return;
 
-			const queueBody = parseQueueShorthand(text);
+			const queueBody = safePasteIntent ? undefined : parseQueueShorthand(text);
 			if (queueBody !== undefined) {
 				await this.#queueForYield(queueBody, {
 					historyText: text,
@@ -959,8 +940,72 @@ export class InputController {
 				return;
 			}
 
+			let historyText = text;
+
+			// Multi-block submission: expand a stacked submission (slash commands,
+			// !/$ shortcuts, and text in one Enter) into per-block transcript
+			// entries while still triggering exactly one agent turn. Collab guests
+			// never run local execution, so the expansion is main/host-only.
+			if (!this.ctx.collabGuest) {
+				const multiBlockResult = await runMultiBlockSubmission({
+					ctx: this.ctx,
+					images: inputImages,
+					text,
+					lineIntents: metadata?.lineIntents,
+					handleSkillCommand: (commandText, options) => this.#handleMultiBlockSkillCommand(commandText, options),
+					handleBackgroundCommand: () => {},
+					handleBashShortcut: (command, excludeFromContext) =>
+						executeBashShortcut(this.ctx, command, excludeFromContext),
+					handlePythonShortcut: (code, excludeFromContext) =>
+						executePythonShortcut(this.ctx, code, excludeFromContext),
+					handleTextBlock: (blockText, blockOptions) => this.#dispatchMultiBlockText(blockText, blockOptions),
+				});
+				if (multiBlockResult.processed) {
+					if (!multiBlockResult.success) {
+						return;
+					}
+					const hasInputImages = Boolean(inputImages && inputImages.length > 0);
+					if (multiBlockResult.startedTurnDirectly) {
+						this.ctx.editor.setText("");
+						this.ctx.editor.pendingImages = [];
+						this.ctx.editor.pendingImageLinks = [];
+						this.ctx.editor.imageLinks = undefined;
+						return;
+					}
+					if (multiBlockResult.continueFromContext && !hasInputImages) {
+						this.ctx.flushPendingBashComponents();
+						this.ctx.editor.setText("");
+						this.ctx.editor.pendingImages = [];
+						this.ctx.editor.pendingImageLinks = [];
+						this.ctx.editor.imageLinks = undefined;
+						if (this.ctx.onInputCallback) {
+							this.ctx.onInputCallback({
+								text: "",
+								continueFromContext: true,
+								cancelled: false,
+								started: true,
+							});
+						}
+						return;
+					}
+					if (multiBlockResult.continueFromContext && hasInputImages && multiBlockResult.fallbackPromptText) {
+						historyText = multiBlockResult.fallbackPromptText;
+						text = multiBlockResult.fallbackPromptText;
+					} else if (!multiBlockResult.remainingText) {
+						this.ctx.editor.setText("");
+						this.ctx.editor.pendingImages = [];
+						this.ctx.editor.pendingImageLinks = [];
+						this.ctx.editor.imageLinks = undefined;
+						return;
+					} else {
+						historyText = multiBlockResult.remainingText;
+						text = multiBlockResult.remainingText;
+					}
+				}
+			}
+
 			// Handle built-in slash commands
-			if (text) {
+			if (text && !safePasteIntent) {
 				this.#recordSlashCommandUsage(text);
 				const input =
 					(inputImages?.length ?? 0) > 0 || (inputImageLinks?.length ?? 0) > 0
@@ -1007,11 +1052,18 @@ export class InputController {
 				return;
 			}
 
+			// Single-line guard for shortcut branches: a multiline submission whose
+			// first line merely starts with `!`/`$`/`/skill:` (e.g. "!\n$$\nhello")
+			// is plain text, not a shortcut. Multiline executable submissions are
+			// already consumed by the multi-block runner above, so anything still
+			// multiline here is free text that must not route through execution.
+			const isSingleLineSubmission = !text.includes("\n");
+
 			// Handle skill commands (/skill:name [args]). Enter ⇒ steer (matches the
 			// free-text Enter semantics below); Ctrl+Enter routes through `handleFollowUp`.
 			// During compaction, queue immediately so bash/python/loop-mode branches do
 			// not consume the skill before the compaction-resume path re-parses it.
-			if (text && isKnownSkillCommand(this.ctx, text)) {
+			if (text && !safePasteIntent && isKnownSkillCommand(this.ctx, text)) {
 				// Capture here too: this branch's own early returns below would
 				// otherwise skip the non-skill capture further down.
 				if (this.ctx.loopModeEnabled) {
@@ -1034,7 +1086,7 @@ export class InputController {
 			}
 
 			// Handle bash command (! for normal, !! for excluded from context)
-			if (text.startsWith("!")) {
+			if (isSingleLineSubmission && !safePasteIntent && text.startsWith("!")) {
 				const isExcluded = text.startsWith("!!");
 				const command = isExcluded ? text.slice(2).trim() : text.slice(1).trim();
 				if (command) {
@@ -1054,7 +1106,7 @@ export class InputController {
 			// Handle python command (`$ <code>` for normal, `$$ <code>` for excluded from context).
 			// Shell-style variables such as `$HOME` are normal prose unless a space follows the sigil.
 			const pythonCommand = parsePythonCommandInput(text);
-			if (pythonCommand) {
+			if (pythonCommand && isSingleLineSubmission && !safePasteIntent) {
 				const { code, isExcluded } = pythonCommand;
 				if (code) {
 					if (this.ctx.session.isEvalRunning) {
@@ -1107,7 +1159,7 @@ export class InputController {
 			// If streaming, use prompt() with steer behavior
 			// This handles extension commands (execute immediately), prompt template expansion, and queueing
 			if (this.ctx.session.isStreaming) {
-				this.ctx.editor.addToHistory(text);
+				this.ctx.editor.addToHistory(historyText);
 				this.ctx.editor.setText("");
 				this.ctx.editor.imageLinks = undefined;
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
@@ -1228,7 +1280,7 @@ export class InputController {
 				this.ctx.updatePendingMessagesDisplay();
 				this.ctx.ui.requestRender();
 			}
-			this.ctx.editor.addToHistory(text);
+			this.ctx.editor.addToHistory(historyText);
 		};
 	}
 
@@ -1254,6 +1306,56 @@ export class InputController {
 		this.ctx.session.maybeStartTitleGeneration(text, () =>
 			this.#showTinyTitleDownloadProgress(this.ctx.settings.get("providers.tinyModel")),
 		);
+	}
+
+	/**
+	 * Emit a custom transcript message for an intermediate text block during a
+	 * multi-block submission so the transcript mirrors author intent without
+	 * triggering a new agent turn.
+	 */
+	async #dispatchMultiBlockText(text: string, options: { suppressTurn: boolean }): Promise<void> {
+		const trimmed = text.trim();
+		if (!trimmed) {
+			return;
+		}
+		this.ctx.editor.addToHistory(trimmed);
+		const wasStreaming = this.ctx.session.isStreaming;
+		await this.ctx.session.sendCustomMessage(
+			{
+				customType: MULTI_BLOCK_TEXT_MESSAGE_TYPE,
+				attribution: "user",
+				content: trimmed,
+				display: true,
+				details: { suppressTurn: options.suppressTurn },
+			},
+			{ triggerTurn: false },
+		);
+		syncMultiBlockLiveChat(this.ctx, { wasStreaming, display: true });
+	}
+
+	/**
+	 * Multi-block adapter over {@link #invokeSkillCommand}. The runner expects a
+	 * tri-state outcome; a recognised `/skill:` invocation persists the prompt via
+	 * `sendCustomMessage` (no turn) so the runner's `continueFromContext` path
+	 * drives the single turn, then maps the boolean result onto
+	 * `"handled"`/`"not-handled"`.
+	 */
+	async #handleMultiBlockSkillCommand(
+		text: string,
+		options?: { addToHistory?: boolean; suppressTurn?: boolean },
+	): Promise<"not-handled" | "handled" | "error"> {
+		try {
+			const built = await buildSkillCommandPrompt(this.ctx, text, "steer");
+			if (!built) return "not-handled";
+			if (options?.addToHistory !== false) this.ctx.editor.addToHistory(text);
+			const wasStreaming = this.ctx.session.isStreaming;
+			await this.ctx.session.sendCustomMessage(built.message, { triggerTurn: false });
+			syncMultiBlockLiveChat(this.ctx, { wasStreaming, display: true });
+			return "handled";
+		} catch (error) {
+			this.ctx.showError(error instanceof Error ? error.message : String(error));
+			return "error";
+		}
 	}
 
 	/** Submit editor text to the focused subagent session (chat-only focus policy). */
@@ -1976,6 +2078,25 @@ export class InputController {
 			this.ctx.editor.pasteText(path);
 			this.ctx.ui.requestRender();
 			this.ctx.showStatus("Failed to read pasted image path");
+		}
+	}
+
+	/**
+	 * Execute-intent paste (Ctrl+Shift+Alt+V): insert clipboard text marked with
+	 * "exec" intent so a pasted bash/python shortcut runs on submit, while default
+	 * terminal paste stays non-executable.
+	 */
+	async handleExecuteIntentPaste(): Promise<void> {
+		try {
+			const clipboardText = await readTextFromClipboard();
+			if (!clipboardText) {
+				this.ctx.showStatus(EXECUTE_INTENT_PASTE_UNAVAILABLE_STATUS);
+				return;
+			}
+			this.ctx.editor.insertPastedText(clipboardText, "exec");
+			this.ctx.ui.requestRender();
+		} catch {
+			this.ctx.showStatus(EXECUTE_INTENT_PASTE_UNAVAILABLE_STATUS);
 		}
 	}
 

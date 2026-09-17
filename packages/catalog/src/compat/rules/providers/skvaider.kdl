@@ -1,0 +1,5 @@
+provider "skvaider" {
+	default-model "qwen3-coder-plus"
+	env "SKVAIDER_API_KEY"
+	discovery label="Skvaider"
+}

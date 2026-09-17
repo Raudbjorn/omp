@@ -28,6 +28,7 @@ import { canonicalizeMessage } from "../../utils/thinking-display";
 import { resolveAssistantErrorPresentation } from "../utils/transcript-render-helpers";
 import { OverlayPanel, PanelDivider } from "./overlay-box";
 import { centeredWindow, contentRowWidth, renderScrollableList } from "./selector-helpers";
+import { formatCustomMessageSummary, getCustomMessageLabel } from "./message-labels";
 
 /** Gutter info: position (displayIndent where connector was) and whether to show │ */
 interface GutterInfo {
@@ -459,7 +460,7 @@ class TreeList implements Component {
 				break;
 			}
 			case "custom_message": {
-				parts.push(entry.customType);
+				parts.push(getCustomMessageLabel(entry) ?? entry.customType);
 				if (entry.customType === "advisor") {
 					const { qualifier, text } = advisorTreeDisplay(entry.details);
 					if (qualifier) parts.push(qualifier);
@@ -778,8 +779,7 @@ class TreeList implements Component {
 					result = theme.fg("customMessageLabel", label) + normalize(text);
 					break;
 				}
-				const content = stripSystemWrapperTags(this.#joinTextContent(entry.content));
-				result = theme.fg("customMessageLabel", `[${entry.customType}]: `) + normalize(content);
+				result = theme.fg("customMessageLabel", normalize(formatCustomMessageSummary(entry)));
 				break;
 			}
 			case "compaction": {

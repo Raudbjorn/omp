@@ -342,6 +342,7 @@ export class ToolExecutionComponent extends Container {
 	// the terminal never triggers an unnecessary full-viewport replay.
 	#firstResultViewportRepaintShapePainted = false;
 	#partialResultShapePainted = false;
+	#executionStartTime: number | undefined;
 	#renderState: {
 		spinnerFrame?: number;
 		expanded: boolean;
@@ -377,12 +378,17 @@ export class ToolExecutionComponent extends Container {
 		this.#editMode = resolveEditModeForTool(toolName, tool);
 		if (this.#editMode) this.#previewReady = Promise.withResolvers<void>();
 
+		const noBox = Boolean((tool as { noBox?: boolean })?.noBox);
+		if (!noBox) {
+			this.addChild(new Spacer(1));
+		}
+
 		// Always create both - contentBox for custom tools/bash/tools with renderers, contentText for other built-ins.
 		// paddingY is 1 so background-tinted blocks (custom/extension tools and the
 		// generic fallback) get top/bottom breathing room. TranscriptContainer
 		// strips PLAIN-blank edges, so framed/minimal blocks (no bg set) drop these
 		// lines and keep their tight spacing — only tinted lines survive.
-		this.#contentBox = new Box(0, 1);
+		this.#contentBox = new Box(0, noBox ? 0 : 1);
 		this.#contentText = new WidthAwareText(contentWidth => this.#renderDefaultCard(contentWidth), 1, 1);
 
 		// Use Box for custom tools or built-in tools with rich renderers.
@@ -432,6 +438,7 @@ export class ToolExecutionComponent extends Container {
 	 * at `message_end` but stay queued until this fires for that call.
 	 */
 	setExecutionStarted(_toolCallId?: string): void {
+		this.#executionStartTime ??= Date.now();
 		if (this.#executionStarted) return;
 		this.#executionStarted = true;
 		this.#executionStartedAtNow = performance.now();
@@ -966,7 +973,9 @@ export class ToolExecutionComponent extends Container {
 			const tool = this.#tool;
 			const mergeCallAndResult = Boolean((tool as { mergeCallAndResult?: boolean }).mergeCallAndResult);
 			// Custom tools use Box for flexible component rendering
-			this.#contentBox.setBgFn(undefined);
+			const inline = Boolean((tool as { inline?: boolean }).inline);
+			const noBox = Boolean((tool as { noBox?: boolean }).noBox);
+			this.#contentBox.setBgFn(inline || noBox ? undefined : stateBgFn);
 			this.#contentBox.clear();
 			// Mirror the built-in renderer branch so custom renderers (notably the
 			// task tool, whose live instance routes through here) receive the same
@@ -1279,11 +1288,13 @@ export class ToolExecutionComponent extends Container {
 			context.expanded = this.#expanded;
 			context.previewLines = BASH_DEFAULT_PREVIEW_LINES;
 			context.timeout = normalizeTimeoutSeconds(this.#args?.timeout, 3600);
+			context.executionStartMs = this.#executionStartTime;
 		} else if (this.#toolName === "eval" && this.#result) {
 			const output = this.#getTextOutput().trimEnd();
 			context.output = output;
 			context.expanded = this.#expanded;
 			context.previewLines = EVAL_DEFAULT_PREVIEW_LINES;
+			context.executionStartMs = this.#executionStartTime;
 		} else if (this.#toolName === "task") {
 			// Once a result snapshot exists the task renderer's `renderResult`
 			// draws every dispatched agent as a progress/result line, so tell

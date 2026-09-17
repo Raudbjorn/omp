@@ -12,11 +12,13 @@ import type { TextContent } from "@oh-my-pi/pi-ai";
 import type { Box, Component } from "@oh-my-pi/pi-tui";
 import { Markdown, Spacer, Text } from "@oh-my-pi/pi-tui";
 import { getMarkdownTheme, type Theme, type ThemeColor, theme } from "../../modes/theme/theme";
+import { getCustomMessageLabel } from "./message-labels";
 
 /** Message shape consumed by the shared frame. */
 export interface FramedMessage {
 	customType: string;
 	content: string | (TextContent | { type: string })[];
+	details?: unknown;
 }
 
 /**
@@ -66,7 +68,8 @@ export function renderFramedMessage<M extends FramedMessage>(opts: RebuildFrameO
 	opts.box.setBorder({ chars: theme.boxRound, color: t => theme.fg(opts.borderColor ?? "borderMuted", t) });
 
 	if (!opts.hideHeader) {
-		const tag = opts.icon ? `${opts.icon} ${opts.message.customType}` : opts.message.customType;
+		const label = getCustomMessageLabel(opts.message) ?? opts.message.customType;
+		const tag = opts.icon ? `${opts.icon} ${label}` : label;
 		opts.box.addChild(new Text(theme.fg("customMessageLabel", theme.bold(tag)), 0, 0));
 		opts.box.addChild(new Spacer(1));
 	}

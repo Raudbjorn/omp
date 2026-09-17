@@ -60,6 +60,7 @@ export type KnownProvider =
 	| "sakana"
 	| "siliconflow"
 	| "siliconflow-cn"
+	| "skvaider"
 	| "synthetic"
 	| "together"
 	| "umans"

@@ -93,3 +93,10 @@ packages/coding-agent/bench/boot-baseline.json
 /.bazelrc.user
 
 .parity/
+# Arch packaging build artifacts (extracted source copy + built binaries)
+/packaging/archlinux/src/
+/packaging/archlinux/*.pkg.tar.zst
+/packaging/archlinux/*.pkg.tar.zst.old*
+/packaging/archlinux/*.tar.gz
+/target-baseline/
+/target-modern/

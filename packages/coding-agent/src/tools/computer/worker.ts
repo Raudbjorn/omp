@@ -771,7 +771,7 @@ export class ComputerWorkerCore {
 					const { readTextFromClipboard } = await import("../../utils/clipboard");
 					const text = await readTextFromClipboard();
 					throwIfAborted(signal);
-					return text;
+					return text ?? "";
 				},
 				write: async (text: string): Promise<void> => {
 					const context = getContext();

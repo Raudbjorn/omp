@@ -28,6 +28,8 @@ export * from "./extensibility/extensions";
 export * from "./extensibility/skills";
 // Slash commands
 export { type FileSlashCommand, loadSlashCommands as discoverSlashCommands } from "./extensibility/slash-commands";
+// Internal URL router (shared singleton for custom tools)
+export * from "./internal-urls/router";
 export type * from "./lsp";
 // Main entry point
 export * from "./main";

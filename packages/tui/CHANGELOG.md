@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Markdown code blocks no longer add display-only indentation to copied code.
+
 ## [18.2.1] - 2026-09-15
 
 ### Added

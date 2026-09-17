@@ -1,3 +1,4 @@
+import { dangerPiBundledBuiltinSlashCommands } from "../danger-pi/slash-commands";
 import type { AutocompleteItem } from "@oh-my-pi/pi-tui";
 import { COLLAB_GUEST_ALLOWED_COMMANDS } from "../collab/guest";
 import { BUILTIN_COLLABORATION_SLASH_COMMANDS } from "./builtin-collaboration";
@@ -29,6 +30,48 @@ export type { BuiltinSlashCommand, SubcommandDef } from "./types";
 /** TUI-specific runtime accepted by `executeBuiltinSlashCommand`. */
 export type BuiltinSlashCommandRuntime = TuiSlashCommandRuntime;
 
+/**
+ * Fork addition: parsed-command shape passed to danger-pi bundled command
+ * handlers. Structurally identical to {@link ParsedSlashCommand}.
+ */
+export type ParsedBuiltinSlashCommand = ParsedSlashCommand;
+
+/**
+ * Fork addition: spec shape for danger-pi bundled native slash commands
+ * (`../danger-pi/slash-commands`). These are adapted into the base
+ * {@link SlashCommandSpec} registry via `handleTui` so they participate in TUI
+ * dispatch and autocomplete alongside the core commands.
+ */
+export interface BuiltinSlashCommandSpec extends BuiltinSlashCommand {
+	allowArgs?: boolean;
+	allowBatch?: boolean;
+	/**
+	 * Handle the command. Return a string to pass remaining text through as
+	 * prompt input; return void/undefined to consume the input entirely.
+	 */
+	handle: (
+		command: ParsedBuiltinSlashCommand,
+		runtime: BuiltinSlashCommandRuntime,
+		// biome-ignore lint/suspicious/noConfusingVoidType: void needed so async handlers returning nothing are assignable
+	) => Promise<string | void> | string | void;
+}
+
+/** Adapt a danger-pi bundled command spec into the base `SlashCommandSpec`. */
+function adaptBundledBuiltinSlashCommand(spec: BuiltinSlashCommandSpec): SlashCommandSpec {
+	return {
+		name: spec.name,
+		aliases: spec.aliases,
+		description: spec.description,
+		subcommands: spec.subcommands,
+		inlineHint: spec.inlineHint,
+		allowArgs: spec.allowArgs,
+		handleTui: async (command, runtime) => {
+			const result = await spec.handle(command, runtime);
+			return typeof result === "string" ? { prompt: result } : undefined;
+		},
+	};
+}
+
 export interface TuiBuiltinSlashCommand extends BuiltinSlashCommand {
 	getArgumentCompletions?: (prefix: string) => AutocompleteItem[] | null | Promise<AutocompleteItem[] | null>;
 	getInlineHint?: (argumentText: string) => string | null;
@@ -42,6 +85,15 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 	...BUILTIN_LIFECYCLE_SLASH_COMMANDS,
 	...BUILTIN_MARKETPLACE_SLASH_COMMANDS,
 	...BUILTIN_CONTROL_SLASH_COMMANDS,
+	{
+		name: "reload",
+		description: "Reload commands, skills, and MCP servers",
+		handleTui: async (_command, runtime) => {
+			runtime.ctx.editor.setText("");
+			await runtime.ctx.handleReloadCommand();
+		},
+	},
+	...dangerPiBundledBuiltinSlashCommands.map(adaptBundledBuiltinSlashCommand),
 ];
 
 const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, SlashCommandSpec>();
@@ -177,3 +229,7 @@ export function lookupBuiltinSlashCommand(name: string): SlashCommandSpec | unde
 }
 
 export type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime };
+
+export function isBuiltinSlashCommandName(name: string): boolean {
+	return BUILTIN_SLASH_COMMAND_LOOKUP.has(name);
+}

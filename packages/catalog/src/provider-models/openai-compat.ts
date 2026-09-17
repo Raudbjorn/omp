@@ -5456,9 +5456,6 @@ export function upbModelManagerOptions(config?: UPBModelManagerConfig): ModelMan
 							mapped.reasoning = true;
 							mapped.input = ["text", "image"];
 						}
-						// LiteLLM proxy (UPB AI-Chat) requires reasoning.summary to surface reasoning tokens.
-						// Apply to all models since the proxy handles the parameter for any model.
-						mapped.compat = { ...mapped.compat, thinkingFormat: "litellm" };
 						return mapped;
 					},
 				}),
@@ -5507,6 +5504,42 @@ export function vllmModelManagerOptions(config?: VllmModelManagerConfig): ModelM
 				},
 				fetch: config?.fetch,
 				timeoutMs: VLLM_DISCOVERY_TIMEOUT_MS,
+			}),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// 22a. Skvaider (Flying Circus AI gateway)
+// ---------------------------------------------------------------------------
+
+export interface SkvaiderModelManagerConfig {
+	apiKey?: string;
+	baseUrl?: string;
+}
+
+export function skvaiderModelManagerOptions(
+	config?: SkvaiderModelManagerConfig,
+): ModelManagerOptions<"openai-completions"> {
+	const apiKey = config?.apiKey ?? Bun.env.SKVAIDER_API_KEY;
+	const baseUrl = config?.baseUrl ?? Bun.env.SKVAIDER_BASE_URL ?? "https://ai.dev.fcio.net/openai/v1";
+	const references = createBundledReferenceMap<"openai-completions">(
+		"skvaider" as Parameters<typeof getBundledModels>[0],
+	);
+	return {
+		providerId: "skvaider",
+		fetchDynamicModels: () =>
+			fetchOpenAICompatibleModels({
+				api: "openai-completions",
+				provider: "skvaider",
+				baseUrl,
+				apiKey,
+				mapModel: (entry, defaults) => {
+					const model = mapWithBundledReference(entry, defaults, references.get(defaults.id));
+					return {
+						...model,
+						contextWindow: toPositiveNumber(entry.max_model_len, model.contextWindow),
+					};
+				},
 			}),
 	};
 }

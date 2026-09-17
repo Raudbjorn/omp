@@ -588,6 +588,8 @@ export interface ModelMatchPreferences {
 	providerOrder?: readonly string[];
 	/** Providers to deprioritize when no recent usage or provider priority is available. */
 	deprioritizeProviders?: string[];
+	/** Providers excluded from automatic matching; explicit provider selectors still work. */
+	excludeProviders?: string[];
 }
 
 export type ModelLookupRegistry = Pick<ModelRegistry, "getAvailable">;
@@ -600,6 +602,7 @@ interface ModelPreferenceContext {
 	providerUsageRank: Map<string, number>;
 	providerPriorityRank: Map<string, number>;
 	deprioritizedProviders: Set<string>;
+	excludedProviders: Set<string>;
 	modelOrder: Map<string, number>;
 }
 
@@ -622,12 +625,20 @@ function buildPreferenceContext(
 	}
 	const providerPriorityRank = buildModelProviderPriorityRank(preferences?.providerOrder);
 	const deprioritizedProviders = new Set(preferences?.deprioritizeProviders ?? []);
+	const excludedProviders = new Set(preferences?.excludeProviders ?? []);
 	const modelOrder = new Map<string, number>();
 	for (let i = 0; i < availableModels.length; i += 1) {
 		modelOrder.set(formatModelString(availableModels[i]), i);
 	}
 
-	return { modelUsageRank, providerUsageRank, providerPriorityRank, deprioritizedProviders, modelOrder };
+	return {
+		modelUsageRank,
+		providerUsageRank,
+		providerPriorityRank,
+		deprioritizedProviders,
+		excludedProviders,
+		modelOrder,
+	};
 }
 
 export function getModelMatchPreferences(
@@ -636,6 +647,7 @@ export function getModelMatchPreferences(
 	return {
 		usageOrder: settings?.getStorage?.()?.getModelUsageOrder(),
 		providerOrder: settings?.get?.("modelProviderOrder"),
+		excludeProviders: settings?.get?.("task.excludeProviders"),
 	};
 }
 
@@ -648,6 +660,7 @@ function mergeModelMatchPreferences(
 		usageOrder: preferences?.usageOrder ?? settingsPreferences.usageOrder,
 		providerOrder: preferences?.providerOrder ?? settingsPreferences.providerOrder,
 		deprioritizeProviders: preferences?.deprioritizeProviders,
+		excludeProviders: preferences?.excludeProviders ?? settingsPreferences.excludeProviders,
 	};
 }
 
@@ -807,6 +820,18 @@ function matchModel(
 	context: ModelPreferenceContext,
 	options?: { exactOnly?: boolean },
 ): Model<Api> | undefined {
+	// Exclusions constrain automatic selection, while an explicit provider/model
+	// selector (including a configured role) remains the user's choice.
+	const lowerPattern = modelPattern.toLowerCase();
+	availableModels =
+		context.excludedProviders.size > 0
+			? availableModels.filter(
+					m =>
+						!context.excludedProviders.has(m.provider) || lowerPattern.startsWith(`${m.provider.toLowerCase()}/`),
+				)
+			: availableModels;
+
+	// Explicit provider/model selectors always bypass canonical coalescing.
 	const exactRefMatch = findExactModelReferenceMatch(modelPattern, availableModels);
 	if (exactRefMatch) {
 		return exactRefMatch;
@@ -818,7 +843,6 @@ function matchModel(
 	// misread as a provider-qualified selector. A provider-qualified pattern
 	// whose named provider carries the id stays locked to that provider when its
 	// only exact-id matches live on a different provider (isProviderLockedCrossMatch).
-	const lowerPattern = modelPattern.toLowerCase();
 	const exactMatches = availableModels.filter(m => m.id.toLowerCase() === lowerPattern);
 	if (exactMatches.length > 0) {
 		const unlockedMatches = exactMatches.filter(m => !isProviderLockedCrossMatch(modelPattern, m));

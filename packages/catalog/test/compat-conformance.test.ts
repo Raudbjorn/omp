@@ -19,6 +19,8 @@ const RUNTIME_ONLY_PROVIDERS = new Set([
 	"lm-studio",
 	"litellm",
 	"vllm",
+	// UPB AI-Chat discovers its roster through upbModelManagerOptions.
+	"upb",
 	"openai-codex-device",
 	// Public gateway discovery via charmHyperModelManagerOptions: every row,
 	// including its tariff and effort ladder, comes from the live /v1/models

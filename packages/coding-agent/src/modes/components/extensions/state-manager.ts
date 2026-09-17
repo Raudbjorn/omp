@@ -226,7 +226,11 @@ export async function loadAllExtensions(cwd?: string, disabledIds?: string[]): P
 		addItems(commands.all, "slash-command", {
 			getDescription: c => {
 				const preserved = typeof c.description === "string" ? c.description.trim() : "";
-				return preserved.length > 0 ? preserved : commandPreview(c.content).description;
+				return preserved.length > 0
+					? preserved
+					: c.kind === "prompt-chain"
+						? "Prompt chain"
+						: commandPreview(c.content).description;
 			},
 			getTrigger: c => `/${c.name}`,
 		});

@@ -80,6 +80,51 @@ describe("AgentSession concurrent prompt dispatch", () => {
 		});
 	}
 
+	it("continues persisted multi-block input without adding another user message", async () => {
+		createSession();
+		await session.sendCustomMessage(
+			{ customType: "multi-block-text", content: "Inspect this", display: true, attribution: "user" },
+			{ triggerTurn: false },
+		);
+		await session.continueFromContext();
+		expect(session.messages.filter(message => message.role === "custom")).toHaveLength(1);
+		expect(session.messages.filter(message => message.role === "user")).toHaveLength(0);
+		expect(session.getLastAssistantMessage()?.content).toEqual([{ type: "text", text: "First done" }]);
+	});
+
+	it("advances a file prompt chain only after the tool loop finishes", async () => {
+		createSession();
+		const mock = createMockModel({
+			responses: [
+				{ content: [{ type: "toolCall", name: "missing-tool", arguments: {} }] },
+				{ content: ["First step complete"] },
+				{ content: ["Second step complete"] },
+			],
+		});
+		session.agent.streamFn = mock.stream;
+		session.setSlashCommands([
+			{
+				kind: "prompt-chain",
+				name: "chain",
+				description: "",
+				source: "test",
+				stepTemplates: ["First step", "Second step"],
+			},
+		]);
+		await session.prompt("/chain");
+		await session.waitForIdle();
+		const prompts = mock.calls.map(call =>
+			call.context.messages
+				.filter(message => message.role === "user")
+				.map(message =>
+					typeof message.content === "string"
+						? message.content
+						: message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n"),
+				),
+		);
+		expect(prompts).toEqual([["First step"], ["First step"], ["First step", "Second step"]]);
+	});
+
 	it.each(["navigateTree", "branch", "fork", "branchFromBtw"] as const)(
 		"drops an admitted custom prompt when %s replaces its branch before dispatch",
 		async transition => {

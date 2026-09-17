@@ -108,6 +108,7 @@ import type { ResolvedModelRoleValue } from "../config/model-resolver";
 import { expandPromptTemplate, type PromptTemplate } from "../config/prompt-templates";
 import { buildServiceTierByFamily } from "../config/service-tier";
 import type { Settings, SkillsSettings } from "../config/settings";
+import { createPromptChainExecutor, type PromptChainExecutor } from "../danger-pi/command-chain-files/runtime";
 import {
 	onAppendOnlyModeChanged,
 	onCodeModeChanged,
@@ -150,7 +151,7 @@ import { createExtensionModelQuery } from "../extensibility/extensions/model-api
 import type { CompactOptions, ContextUsage } from "../extensibility/extensions/types";
 import type { HookCommandContext } from "../extensibility/hooks/types";
 import type { Skill, SkillWarning } from "../extensibility/skills";
-import { expandSlashCommand, type FileSlashCommand } from "../extensibility/slash-commands";
+import { executeFileSlashCommand, type FileSlashCommand } from "../extensibility/slash-commands";
 import { normalizeToolEventInput, resolveToolEventInput } from "../extensibility/tool-event-input";
 import { GoalRuntime } from "../goals/runtime";
 import type { GoalModeState } from "../goals/state";
@@ -618,6 +619,7 @@ export class AgentSession {
 	readonly #providerBoundary: SessionProviderBoundary;
 	#promptTemplates: PromptTemplate[];
 	#slashCommands: FileSlashCommand[];
+	#promptChainExecutor: PromptChainExecutor;
 
 	// Event subscription state
 	#unsubscribeAgent?: () => void;
@@ -1414,6 +1416,29 @@ export class AgentSession {
 
 		this.#promptTemplates = config.promptTemplates ?? [];
 		this.#slashCommands = config.slashCommands ?? [];
+		this.#promptChainExecutor = createPromptChainExecutor({
+			onTurnComplete: handler => {
+				this.subscribe(event => {
+					if (
+						event.type === "turn_end" &&
+						event.message.role === "assistant" &&
+						event.message.stopReason !== "toolUse"
+					) {
+						const message = event.message;
+						void handler({
+							stopReason: message.stopReason,
+							success: message.stopReason !== "error" && message.stopReason !== "aborted",
+						}).catch(error => this.emitNotice("error", String(error), "prompt-chain"));
+					}
+				});
+			},
+			prompt: async (text, options) => {
+				await this.prompt(text, {
+					images: options?.images ? [...options.images] : undefined,
+					streamingBehavior: options?.streamingBehavior,
+				});
+			},
+		});
 		this.#extensionRunner = config.extensionRunner;
 		this.#getEvalPreludes = config.getEvalPreludes;
 		this.#reconcileBrowserMcpFilter = config.reconcileBrowserMcpFilter;
@@ -5343,6 +5368,24 @@ export class AgentSession {
 		return this.#advisors.waitForAdvisorCatchup(timeoutMs);
 	}
 
+	/**
+	 * Start a turn from the existing session context without appending a new
+	 * message. Used by multi-block submissions when all user-visible blocks have
+	 * already been persisted (e.g. a trailing builtin/file command produced the
+	 * prompt content) so emitting a duplicate trailing user message is avoided.
+	 */
+	async continueFromContext(): Promise<void> {
+		let failure: unknown;
+		this.#scheduleAgentContinue({
+			source: "multi-block",
+			onError: error => {
+				failure = error;
+			},
+		});
+		await this.#waitForPostPromptRecovery();
+		if (failure) throw failure;
+	}
+
 	async drainAsyncJobDeliveriesForAcp(options?: { timeoutMs?: number }): Promise<boolean> {
 		const manager = this.#asyncJobManager;
 		if (!manager) return false;
@@ -6019,6 +6062,18 @@ export class AgentSession {
 		return this.#slashCommands;
 	}
 
+	/** File-based slash commands currently registered for prompt expansion.
+	 *  Consumed by the multi-block submission runner to classify and expand
+	 *  command blocks. */
+	get fileCommands(): readonly FileSlashCommand[] {
+		return this.#slashCommands;
+	}
+
+	/** Executor that drives multi-step prompt-chain (`.cmd.yaml`) slash commands. */
+	get promptChainExecutor(): PromptChainExecutor {
+		return this.#promptChainExecutor;
+	}
+
 	/** Custom commands (TypeScript slash commands and MCP prompts) */
 	get customCommands(): ReadonlyArray<LoadedCustomCommand> {
 		if (this.#mcpPromptCommands.length === 0) return this.#customCommands;
@@ -6348,10 +6403,19 @@ export class AgentSession {
 				text = customResult;
 			}
 
-			// Try file-based slash commands (markdown files from commands/ directories)
+			// Try file-based slash commands (markdown files / .cmd.yaml prompt chains)
 			// Only if text still starts with "/" (wasn't transformed by custom command)
 			if (text.startsWith("/")) {
-				text = expandSlashCommand(text, this.#slashCommands);
+				const fileCommandResult = await executeFileSlashCommand(text, this.#slashCommands, {
+					cwd: this.sessionManager.getCwd(),
+					images: options?.images,
+					promptChainExecutor: this.#promptChainExecutor,
+					streamingBehavior: options?.streamingBehavior,
+				});
+				if (fileCommandResult.kind === "handled") {
+					return false;
+				}
+				text = fileCommandResult.text;
 			}
 		}
 

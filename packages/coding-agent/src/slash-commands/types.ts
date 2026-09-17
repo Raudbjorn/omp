@@ -114,6 +114,8 @@ export interface TuiSlashCommandRuntime {
 	input?: Pick<SubmittedUserInput, "images" | "imageLinks">;
 	/** The editor snapshot was cleared before asynchronous input hooks ran. */
 	draftDetached?: boolean;
+	/** Optional hook to detach the UI and continue in the background (fork: /background). */
+	handleBackgroundCommand?: () => void;
 }
 
 /** Unified slash-command spec consumed by both TUI and ACP dispatchers. */

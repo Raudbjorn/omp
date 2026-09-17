@@ -1,7 +1,12 @@
 import { fileURLToPath } from "node:url";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import { BracketedPasteHandler } from "@oh-my-pi/pi-tui/bracketed-paste";
-import { Editor, type EditorTextDecorationContext, type EditorTheme } from "@oh-my-pi/pi-tui/components/editor";
+import {
+	Editor,
+	type EditorTextDecorationContext,
+	type EditorTheme,
+	type SubmissionLineIntent,
+} from "@oh-my-pi/pi-tui/components/editor";
 import { addKeyAliases, canonicalKeyId, getKeybindings } from "@oh-my-pi/pi-tui/keybindings";
 import { type KeyId, parseKey, parseKittySequence } from "@oh-my-pi/pi-tui/keys";
 import { TUI } from "@oh-my-pi/pi-tui/tui";
@@ -931,6 +936,18 @@ export class CustomEditor extends Editor {
 	clearCustomKeyHandlers(): void {
 		this.#customKeyHandlers.clear();
 		this.#rebuildCustomMatchKeys();
+	}
+
+	/**
+	 * Insert clipboard text carrying an explicit submission intent. Execute-intent
+	 * paste (Ctrl+Shift+Alt+V) routes here with `intent: "exec"` so the pasted
+	 * shortcut runs on submit; default terminal paste stays non-executable. This
+	 * base does not track per-line intents at the editor layer, so the text is
+	 * inserted verbatim and the intent is honored by callers that thread
+	 * `EditorSubmitMetadata.lineIntents` into the submit handler directly.
+	 */
+	insertPastedText(text: string, _intent?: SubmissionLineIntent): void {
+		this.insertText(text);
 	}
 
 	#spaceHoldGestureEnabled(): boolean {

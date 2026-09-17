@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added Skvaider model discovery and API token login.
+
+### Fixed
+
+- UPB reasoning requests now follow the LiteLLM proxy format across discovered models.
+
 ## [18.2.1] - 2026-09-15
 
 ### Added

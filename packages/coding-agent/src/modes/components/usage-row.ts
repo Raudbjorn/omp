@@ -1,7 +1,8 @@
 import type { Usage } from "@oh-my-pi/pi-ai";
 import { Container, Spacer, Text } from "@oh-my-pi/pi-tui";
-import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
+import { formatDuration } from "@oh-my-pi/pi-utils";
 import { theme } from "../../modes/theme/theme";
+import { formatAssistantUsageMetadata } from "./assistant-usage-format";
 
 /** Below this the rate is nonsense (cached/instant responses yield absurd tok/s). */
 const MIN_DURATION_MS = 100;
@@ -39,7 +40,6 @@ export function formatUsageRow(
 	timestamp?: number,
 	turnElapsedMs?: number,
 ): string {
-	const totalInput = usage.input + usage.cacheWrite;
 	const parts: string[] = [];
 	// Lead with the turn's local wall-clock time (down to the second), log-line style.
 	if (timestamp !== undefined && Number.isFinite(timestamp) && timestamp > 0) {
@@ -53,11 +53,7 @@ export function formatUsageRow(
 	if (turnElapsedMs !== undefined && turnElapsedMs > 0) {
 		parts.push(`Δ ${formatDuration(Math.round(turnElapsedMs))}`);
 	}
-	parts.push(`${theme.icon.input} ${formatNumber(totalInput)}`);
-	parts.push(`${theme.icon.output} ${formatNumber(usage.output)}`);
-	if (usage.cacheRead > 0) {
-		parts.push(`${theme.icon.cache} ${formatNumber(usage.cacheRead)}`);
-	}
+	parts.push(formatAssistantUsageMetadata(usage));
 	if (ttftMs && ttftMs > 0) {
 		parts.push(`${theme.icon.time} ${(ttftMs / 1000).toFixed(1)}s`);
 	}

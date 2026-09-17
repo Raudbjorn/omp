@@ -7,9 +7,11 @@ import {
 	getProviderDetails,
 	type ProviderDetails,
 	resolveUsedFraction,
+	type ToolResultMessage,
 	type UsageLimit,
 	type UsageReport,
 } from "@oh-my-pi/pi-ai";
+
 import { Loader, Markdown, padding, Spacer, Text, visibleWidth } from "@oh-my-pi/pi-tui";
 import { formatDuration, logger, Snowflake, sanitizeText } from "@oh-my-pi/pi-utils";
 import { shouldEnableAppendOnlyContext } from "../../config/append-only-context-mode";
@@ -81,6 +83,33 @@ function showMarkdownPanel(ctx: InteractiveModeContext, title: string, markdown:
 	block.addChild(new Markdown(markdown.trim(), 1, 1, getMarkdownTheme()));
 	block.addChild(new DynamicBorder());
 	ctx.presentCommandOutput(block);
+}
+
+export interface CopyableToolResult {
+	toolName: string;
+	text: string;
+}
+
+function isTextToolResultMessage(message: unknown): message is ToolResultMessage {
+	if (!message || typeof message !== "object") return false;
+	const candidate = message as Partial<ToolResultMessage>;
+	return candidate.role === "toolResult" && Array.isArray(candidate.content);
+}
+
+export function findLastTextToolResultForCopy(messages: readonly unknown[]): CopyableToolResult | undefined {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i];
+		if (!isTextToolResultMessage(msg)) continue;
+		const toolResult = msg;
+		const text = toolResult.content
+			.filter(content => content.type === "text")
+			.map(content => content.text)
+			.join("\n");
+		if (text.length > 0) {
+			return { toolName: toolResult.toolName, text };
+		}
+	}
+	return undefined;
 }
 
 export class CommandController {

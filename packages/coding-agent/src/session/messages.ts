@@ -428,6 +428,12 @@ function stripDemotedThinkingForLlm(message: AssistantMessage): AssistantMessage
 	return demoted ? { ...message, content: demoted.strippedContent } : message;
 }
 
+/** Custom message type for textual blocks emitted during multi-block submissions. */
+export const MULTI_BLOCK_TEXT_MESSAGE_TYPE = "multi-block-text";
+
+/** Custom message type for builtin slash commands emitted within multi-block submissions. */
+export const MULTI_BLOCK_COMMAND_MESSAGE_TYPE = "multi-block-command";
+
 /** Details persisted on a `/tan` background-dispatch breadcrumb. */
 export interface BackgroundTanDispatchDetails {
 	jobId: string;
@@ -1277,6 +1283,7 @@ function convertOne(m: AgentMessage, interruptedNext: boolean): Message[] {
 			return out;
 		}
 		case "custom": {
+			if (m.customType === MULTI_BLOCK_COMMAND_MESSAGE_TYPE) return [];
 			if (!isCustomMessageContent(m.content)) return [];
 			if (isSteeringUserMessage(m)) {
 				const converted = convertMessageToLlm(wrapSteeringUserMessage(m));

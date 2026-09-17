@@ -1,6 +1,7 @@
 /**
  * Generate session titles using a smol, fast model.
  */
+import type { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import * as path from "node:path";
 
@@ -17,7 +18,7 @@ import { isConPTYHosted, writeThroughActiveTerminal } from "@oh-my-pi/pi-tui";
 import { isTerminalHeadless, logger, prompt } from "@oh-my-pi/pi-utils";
 import type { ModelRegistry } from "../config/model-registry";
 
-import { formatModelStringWithRouting } from "../config/model-resolver";
+import { formatModelStringWithRouting, resolveRoleSelection } from "../config/model-resolver";
 import { collectOnlineTinyCandidates, expandOnlineTinyModelFallbacks } from "../tiny/online-candidates";
 import type { Settings } from "../config/settings";
 import titleMarkerInstruction from "../prompts/system/title-marker-instruction.md" with { type: "text" };
@@ -25,6 +26,7 @@ import titleSystemPrompt from "../prompts/system/title-system.md" with { type: "
 import { formatTitleUserMessage } from "../tiny/message-preproc";
 import { isTinyTitleLocalModelKey, ONLINE_TINY_TITLE_MODEL_KEY } from "../tiny/models";
 import { isLowSignalTitleInput, normalizeGeneratedTitle } from "../tiny/text";
+import { concreteThinkingLevel } from "../thinking";
 import { tinyTitleClient } from "../tiny/title-client";
 
 const TITLE_SYSTEM_PROMPT = prompt.render(titleSystemPrompt);
@@ -817,4 +819,20 @@ export function pushTerminalTitle(): void {
 export function popTerminalTitle(): void {
 	if (!process.stdout.isTTY || isTerminalHeadless()) return;
 	writeTitleSequence("\x1b[23;2t");
+}
+
+export function getTitleModel(
+	registry: ModelRegistry,
+	settings: Settings,
+	currentModel?: Model<Api>,
+): { model: Model<Api>; thinkingLevel?: ThinkingLevel } | undefined {
+	const availableModels = registry.getAvailable();
+	if (availableModels.length === 0) return undefined;
+
+	const titleModel = resolveRoleSelection(["tiny", "commit", "smol"], settings, availableModels);
+	if (titleModel) return { model: titleModel.model, thinkingLevel: concreteThinkingLevel(titleModel.thinkingLevel) };
+
+	if (currentModel) return { model: currentModel };
+
+	return undefined;
 }

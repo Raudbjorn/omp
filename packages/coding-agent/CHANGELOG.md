@@ -4,6 +4,10 @@
 
 ### Added
 
+- Added `.cmd.yaml` prompt chains and multi-block submissions that combine commands, shell shortcuts, and text.
+- Added `/reload` and live reload for native commands and skills, plus `/gentitle` for session title suggestions.
+- Added an option to approve a plan and continue in the current session.
+- Added custom-tool access to internal URLs and optional borderless rendering.
 - Added `tui.titleSpinner` (`braille` | `dots` | `line`, default `braille`) to pick the terminal-title working-state spinner glyphs alongside the existing `tui.titleState` on/off toggle.
 
 ## [18.2.1] - 2026-09-15

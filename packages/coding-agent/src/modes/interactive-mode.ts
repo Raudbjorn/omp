@@ -85,7 +85,7 @@ import type {
 import type { CompactOptions } from "../extensibility/extensions/types";
 import type { Skill } from "../extensibility/skills";
 import type { FileSlashCommand } from "../extensibility/slash-commands";
-import { loadSlashCommands } from "../extensibility/slash-commands";
+import { loadSlashCommandSet, renderSlashCommandWarnings } from "../extensibility/slash-commands";
 import type { Goal, GoalModeState } from "../goals/state";
 import { rebindMemoryBackendForCwd } from "../hindsight/backend";
 import { copyLocalArtifacts, resolveLocalUrlToPath } from "../internal-urls";
@@ -247,6 +247,7 @@ import {
 	SessionObserverRegistry,
 } from "./session-observer-registry";
 import { createSessionTeardown, type SessionTeardown } from "./session-teardown";
+import { OmpLiveReloadController, type OmpLiveReloadMode } from "./omp-live-reload";
 import { runProviderSetupWizard } from "./setup-wizard/lazy";
 import { sanitizeStatusText } from "./shared";
 import { invokeSkillCommandFromText, isKnownSkillCommand } from "./skill-command";
@@ -310,6 +311,9 @@ const EDITOR_RESERVED_ROWS = 12;
 const EDITOR_FALLBACK_ROWS = 24;
 const EDITOR_MIN_CHROME_ROWS = 4; // rows reserved for transcript + status on small terms
 const EDITOR_MIN_RENDERED_ROWS = 3; // bordered editor floor: top+bottom border + 1 content row
+
+// OMP live-reload: hook-status key used to surface watcher error state in the UI.
+const OMP_LIVE_RELOAD_STATUS_KEY = "omp-live-reload";
 
 /**
  * Editor max-height cap for a terminal of `terminalRows` rows.
@@ -730,6 +734,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	isInitialized = false;
 	initialChatRendered = false;
+	/** True while this interactive session is rendering off-screen (e.g. a
+	 *  backgrounded/observed session). Multi-block live-chat sync skips repaints
+	 *  in this state to avoid clobbering the foreground transcript. */
+	isBackgrounded = false;
 	isBashMode = false;
 	toolOutputExpanded = false;
 	hideToolActivity = false;
@@ -876,6 +884,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#baseAutocompleteProvider: AutocompleteProvider | undefined;
 	/** Extension-registered provider factories, applied in registration order (#4919). */
 	#autocompleteProviderFactories: AutocompleteProviderFactory[] = [];
+	#ompLiveReload: OmpLiveReloadController;
 	#cleanupUnsubscribe?: () => void;
 	#signalTeardown?: SessionTeardown;
 	readonly #version: string;
@@ -1202,9 +1211,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		process.stdout.on("resize", this.#resizeHandler);
 		try {
-			this.historyStorage = HistoryStorage.open();
-			this.editor.setHistoryStorage(this.historyStorage);
-			this.historyStorage.setSessionResolver(() => this.sessionManager.getSessionId());
+			if (this.sessionManager.getSessionFile()) {
+				this.historyStorage = HistoryStorage.open();
+				this.editor.setHistoryStorage(this.historyStorage);
+				this.historyStorage.setSessionResolver(() => this.sessionManager.getSessionId());
+			}
 		} catch (error) {
 			logger.warn("History storage unavailable", { error: String(error) });
 		}
@@ -1264,6 +1275,26 @@ export class InteractiveMode implements InteractiveModeContext {
 		}));
 		// Store pending commands for init() where file commands are loaded async
 		this.#pendingSlashCommands = [...builtinCommands, ...hookCommands, ...customCommands, ...skillCommandList];
+
+		// OMP live reload: watch native .omp roots and refresh commands/skills without restart.
+		this.#ompLiveReload = new OmpLiveReloadController(
+			{
+				onRefreshRequested: async () => {
+					await this.refreshRuntimeCommandState(this.sessionManager.getCwd());
+				},
+				onErrorStateChanged: (message: string | undefined) => {
+					this.setHookStatus(OMP_LIVE_RELOAD_STATUS_KEY, message ? theme.fg("warning", message) : undefined);
+					if (message) {
+						this.showWarning(message);
+					}
+				},
+			},
+			{
+				mode: this.settings.get("commands.liveReloadMode") as OmpLiveReloadMode,
+				projectDir: this.sessionManager.getCwd(),
+				userAgentDir: this.settings.getAgentDir(),
+			},
+		);
 
 		this.#uiHelpers = new UiHelpers(this);
 		this.#btwController = new BtwController(this);
@@ -1389,6 +1420,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			getProjectDir(),
 			this.session.slashCommands,
 		);
+
+		// OMP live reload: bind filesystem watchers for the current cwd/mode.
+		await this.#syncOmpLiveReload({ cwd: getProjectDir(), triggerRefresh: false });
 
 		// Get current model info for welcome screen
 		const modelName = this.session.model?.name ?? "Unknown";
@@ -1740,14 +1774,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Reload slash commands and autocomplete for the provided working directory. */
 	async refreshSlashCommandState(cwd?: string, preloaded?: ReadonlyArray<FileSlashCommand>): Promise<void> {
 		const basePath = cwd ?? this.sessionManager.getCwd();
-		// Session construction already ran slash-command discovery for this cwd;
-		// init passes that result through instead of re-walking the providers.
-		const fileCommands = preloaded
-			? [...preloaded]
-			: await loadSlashCommands({
-					cwd: basePath,
-					extensionRoots: this.session.effectiveExtensionRoots,
-				});
+		const { commands: fileCommands, warnings } = preloaded
+			? { commands: [...preloaded], warnings: [] }
+			: await loadSlashCommandSet({ cwd: basePath, extensionRoots: this.session.effectiveExtensionRoots });
 		this.fileSlashCommands = new Set(fileCommands.map(cmd => cmd.name));
 		const promptIcon = getSlashCommandTypeIcon("prompt");
 		const fileSlashCommands: SlashCommand[] = fileCommands.map(cmd => {
@@ -1789,6 +1818,48 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		this.#applyAutocompleteProvider();
 		this.session.setSlashCommands(fileCommands);
+		const warningBlock = renderSlashCommandWarnings(warnings);
+		if (warningBlock) {
+			this.showWarning(warningBlock);
+		}
+	}
+
+	/**
+	 * OMP live reload: refresh skill + slash-command runtime state from the
+	 * current discovery sources. Reloads skills, rebuilds the skill portion of
+	 * the pending command list, then refreshes file slash commands.
+	 */
+	async refreshRuntimeCommandState(cwd?: string): Promise<void> {
+		const basePath = cwd ?? this.sessionManager.getCwd();
+		resetCapabilities();
+		await this.refreshSkillState();
+		await this.refreshSlashCommandState(basePath);
+	}
+
+	async #syncOmpLiveReload(options: { cwd: string; triggerRefresh: boolean }): Promise<void> {
+		const mode = this.settings.get("commands.liveReloadMode") as OmpLiveReloadMode;
+		await this.#ompLiveReload.configure({
+			mode,
+			projectDir: options.cwd,
+			userAgentDir: this.settings.getAgentDir(),
+		});
+		if (mode === "omp" && options.triggerRefresh) {
+			await this.refreshRuntimeCommandState(options.cwd);
+		}
+	}
+
+	async syncOmpLiveReloadState(cwd?: string, options?: { triggerRefresh?: boolean }): Promise<void> {
+		await this.#syncOmpLiveReload({
+			cwd: cwd ?? this.sessionManager.getCwd(),
+			triggerRefresh: options?.triggerRefresh ?? false,
+		});
+	}
+
+	async handleReloadCommand(): Promise<void> {
+		const cwd = this.sessionManager.getCwd();
+		await this.syncOmpLiveReloadState(cwd, { triggerRefresh: false });
+		await this.refreshRuntimeCommandState(cwd);
+		await this.handleMCPCommand("/mcp reload");
 	}
 
 	/**
@@ -1868,6 +1939,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			resetCapabilities();
 			await this.refreshSkillState();
 			await this.refreshSlashCommandState(newCwd);
+			await this.syncOmpLiveReloadState(newCwd, { triggerRefresh: false });
 		} catch (error) {
 			// Undo the whole transition: the process cwd, Settings scope, and
 			// cwd-derived caches (provider globals, plugin roots, capabilities,
@@ -1886,6 +1958,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				resetCapabilities();
 				await this.refreshSkillState();
 				await this.refreshSlashCommandState(previousCwd);
+				await this.syncOmpLiveReloadState(previousCwd, { triggerRefresh: false });
 			} catch (restoreError) {
 				const actual = this.sessionManager.getCwd();
 				try {
@@ -1900,6 +1973,7 @@ export class InteractiveMode implements InteractiveModeContext {
 					resetCapabilities();
 					await this.refreshSkillState();
 					await this.refreshSlashCommandState(actual);
+					await this.syncOmpLiveReloadState(actual, { triggerRefresh: false });
 				} catch {}
 				this.showError(
 					`Failed to switch to ${newCwd} (${error instanceof Error ? error.message : String(error)}), and restoring the previous workspace failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
@@ -4293,6 +4367,31 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 	}
 
+	/**
+	 * Finalize an approved plan into the CURRENT session without starting a fresh
+	 * execution session. Exits plan mode silently (preserving context), restores
+	 * the pre-plan tools, pins the plan reference, and queues a literal `Approved`
+	 * turn so the operator's existing context drives execution.
+	 */
+	async #approvePlanInCurrentSession(options: { planFilePath: string; title: string }): Promise<void> {
+		await this.#exitPlanMode({ silent: true, paused: false });
+		this.session.setPlanReferencePath(options.planFilePath);
+		this.session.markPlanReferenceSent();
+		this.#submitPlanReviewInput("Approved");
+	}
+
+	/**
+	 * Queue text into the current session as a user submission, or fall back to
+	 * seeding the editor when no input callback is wired yet.
+	 */
+	#submitPlanReviewInput(text: string): void {
+		if (this.onInputCallback) {
+			this.onInputCallback(this.startPendingSubmission({ text }));
+			return;
+		}
+		this.editor.setText(text);
+	}
+
 	async #approvePlan(
 		planContent: string,
 		options: {
@@ -5192,6 +5291,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				"Approve and execute",
 				"Approve and compact context",
 				keepContextLabel,
+				"Approve and execute (current session)",
 				"Refine plan",
 				PLAN_SAVE_AND_QUIT_OPTION,
 			],
@@ -5230,6 +5330,17 @@ export class InteractiveMode implements InteractiveModeContext {
 				await this.#savePlanAndQuit(latestPlanContent, details.title, annotationStateKey);
 			} catch (error) {
 				this.showError(`Failed to save plan: ${error instanceof Error ? error.message : String(error)}`);
+			}
+			return;
+		}
+
+		if (choice === "Approve and execute (current session)") {
+			try {
+				await this.#approvePlanInCurrentSession({ planFilePath, title: details.title });
+			} catch (error) {
+				this.showError(
+					`Failed to finalize approved plan: ${error instanceof Error ? error.message : String(error)}`,
+				);
 			}
 			return;
 		}
@@ -5374,6 +5485,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	stop(): void {
+		this.#ompLiveReload.dispose();
 		this.#appearanceRefreshRequest = undefined;
 		// Last chance to refresh the startup status placeholder for the next launch.
 		this.#persistComposerStatus();

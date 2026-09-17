@@ -290,3 +290,24 @@ describe("OpenAI compat policy", () => {
 		expect(params.chat_template_kwargs).toEqual({ preserve_thinking: true });
 	});
 });
+
+describe("UPB proxy reasoning after provider registry migration", () => {
+	it("requests detailed reasoning only when enabled and honors caller disable", () => {
+		const model = buildModel({
+			...chatModel({}),
+			provider: "upb",
+			compat: undefined,
+		});
+		for (const disabled of [false, true]) {
+			const params: OpenAICompletionsParams = { model: model.id, messages: [], stream: true };
+			const policy = resolveOpenAICompatPolicy(model, {
+				endpoint: "chat-completions",
+				reasoning: "high",
+				disableReasoning: disabled,
+			});
+			applyChatCompletionsCompatPolicy(params, policy);
+			expect(params.reasoning).toEqual(disabled ? undefined : { summary: "detailed" });
+			expect(params.reasoning_effort).toBeUndefined();
+		}
+	});
+});

@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { clearCache as clearFsCache } from "@oh-my-pi/pi-coding-agent/capability/fs";
-import { type SlashCommand, slashCommandCapability } from "@oh-my-pi/pi-coding-agent/capability/slash-command";
+import { type TemplateSlashCommand, slashCommandCapability } from "@oh-my-pi/pi-coding-agent/capability/slash-command";
 import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { loadCapability } from "@oh-my-pi/pi-coding-agent/discovery";
 import {
@@ -28,7 +28,7 @@ beforeAll(async () => {
 	await initTheme(false);
 });
 
-function dashboardCommand(command: SlashCommand): Extension {
+function dashboardCommand(command: TemplateSlashCommand): Extension {
 	const preserved = typeof command.description === "string" ? command.description.trim() : "";
 	return {
 		id: `slash-command:${command.name}`,
@@ -75,8 +75,8 @@ describe("Codex and OpenCode slash-command frontmatter", () => {
 		await removeWithRetries(root);
 	});
 
-	async function loadProviderCommands(provider: "codex" | "opencode" | "claude"): Promise<SlashCommand[]> {
-		const result = await loadCapability<SlashCommand>(slashCommandCapability.id, {
+	async function loadProviderCommands(provider: "codex" | "opencode" | "claude"): Promise<TemplateSlashCommand[]> {
+		const result = await loadCapability<TemplateSlashCommand>(slashCommandCapability.id, {
 			cwd: project,
 			providers: [provider],
 		});

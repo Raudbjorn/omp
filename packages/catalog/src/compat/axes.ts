@@ -173,6 +173,7 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 		"qwen",
 		"qwen-chat-template",
 		"chat-template",
+		"litellm",
 	]),
 	"thinking-keep": wire("thinkingKeep", ["openai"]),
 	"tool-schema-flavor": wire("toolSchemaFlavor", OAI, "scalar", ["moonshot-mfjs", "grammar", "none"]),

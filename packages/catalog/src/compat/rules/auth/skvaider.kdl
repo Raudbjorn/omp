@@ -1,0 +1,9 @@
+auth "skvaider" {
+	name "Skvaider"
+	login "api-key" {
+		auth-url "https://ai.dev.fcio.net/openai/v1"
+		instructions "Paste your Skvaider bearer token. Set SKVAIDER_BASE_URL to use a custom endpoint."
+		prompt "Paste your Skvaider API token" placeholder="skvaider-local"
+		empty-fallback "skvaider-local"
+	}
+}

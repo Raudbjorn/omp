@@ -84,6 +84,7 @@ import { buildServiceTierByFamily } from "./config/service-tier";
 import { Settings, type SkillsSettings } from "./config/settings";
 import { CursorExecHandlers, type CursorMcpResourceAdapter } from "./cursor";
 import { createBridgeEditTool, createBridgeGrepFactory } from "./cursor-bridge-tools";
+import { dangerPiBundledExtensions } from "./danger-pi/extensions";
 import "./discovery";
 import { createImageUrlServiceFromSettings } from "./blob-broker/service";
 import { wrapStreamFnWithBlobUrlFallback } from "./blob-broker/stream-fallback";
@@ -1046,6 +1047,7 @@ export function customToolToDefinition(tool: CustomTool, sourcePath?: string): T
 		// Preserved through RegisteredToolAdapter so MCP-backed tools' explicit
 		// `strict: false` (#4336/#4340) survives the custom-tool → definition bridge.
 		strict: tool.strict,
+		noBox: tool.noBox,
 		mcpServerName: tool.mcpServerName,
 		mcpToolName: tool.mcpToolName,
 		// Forwarded so MCP tools renamed by the digit-keeping mint keep honoring
@@ -2166,7 +2168,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				}
 			}
 
-			inlineExtensions.push(...(options.extensions ?? []));
+			inlineExtensions.push(...dangerPiBundledExtensions, ...(options.extensions ?? []));
 			inlineExtensions.push(createAutoresearchExtension);
 			if (customTools.length > 0) {
 				inlineExtensions.push(createCustomToolsExtension(customTools, customToolSourcePaths));
