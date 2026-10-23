@@ -22,6 +22,9 @@
 #     FROM ${PI_BASE} AS pi-base
 ###############################################################################
 
+# 1.4.4 is the first bun release whose bundled brotli carries the fix for
+# CVE-2026-111497 (Node2Shell); 1.4.2/1.4.3 still decode crafted `br` payloads
+# with the vulnerable decoder.
 ARG BUN_VERSION=1.4.5
 
 ############################
