@@ -834,7 +834,10 @@ async function runInteractiveMode(
 			mode.renderInitialMessages({ preserveExistingChat: true }),
 		);
 		const notifyNewVersion = (newVersion: string): void => {
-			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
+			if (cfgStartupCheckUpdate.get(settings)) {
+				const { suggestedUpdateCommand } = require("./cli/update-cli") as typeof UpdateCli;
+				mode.showNewVersionNotification(newVersion, suggestedUpdateCommand());
+			}
 		};
 		if (cfgUpdateAuto.get(settings)) {
 			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;

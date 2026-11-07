@@ -183,6 +183,13 @@ describe("update-cli install target detection", () => {
 		expect<string>(method).toBe(expected);
 	});
 
+	it("names the fork wrapper for a Nix store build and omp update elsewhere", () => {
+		// A Nix build of this fork cannot run `omp update`; the startup notice
+		// must name the command that actually advances it.
+		expect(updateCli.suggestedUpdateCommandForTest("/nix/store/0123456789-omp-18.18.0/bin/omp")).toBe("my-omp-update");
+		expect(updateCli.suggestedUpdateCommandForTest("/Users/test/.bun/bin/omp")).toBe("omp update");
+	});
+
 	it("uses Homebrew update when prioritized omp resolves into the Homebrew formula", async () => {
 		const dir = await makeTempDir();
 		const prefix = path.join(dir, "opt", "omp");

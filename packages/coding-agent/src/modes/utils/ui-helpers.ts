@@ -1574,8 +1574,8 @@ export class UiHelpers {
 		);
 	}
 
-	showNewVersionNotification(newVersion: string): void {
-		this.ctx.present(() => jsx(UpdateNotice, { version: newVersion }));
+	showNewVersionNotification(newVersion: string, updateCommand?: string): void {
+		this.ctx.present(() => jsx(UpdateNotice, { version: newVersion, updateCommand }));
 	}
 
 	/** Feed the queued-message band: the session's steering and follow-ups, plus the compaction queue. */

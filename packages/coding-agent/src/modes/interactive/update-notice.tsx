@@ -12,7 +12,8 @@ import { Notice } from "../../ui/transcript/messages/notices";
 
 const UPDATE_COMMAND = "omp update";
 
-export function UpdateNotice(props: { readonly version: string }): JSXNode {
+export function UpdateNotice(props: { readonly version: string; readonly updateCommand?: string }): JSXNode {
+	const command = props.updateCommand ?? UPDATE_COMMAND;
 	const prefix = `New version ${props.version} is available. Run: `;
 	const theme = currentTheme();
 	const title = bold(theme.fg("warning", "Update Available"));
@@ -26,13 +27,13 @@ export function UpdateNotice(props: { readonly version: string }): JSXNode {
 			message={[
 				{ t: "Update available", s: "strong" },
 				{ t: ` · New version ${props.version} is available. Run ` },
-				{ t: UPDATE_COMMAND, s: "code" },
+				{ t: command, s: "code" },
 			]}
 			terminal={
 				<col>
 					{rule()}
 					<AnsiText
-						text={`${title}\n${theme.fg("muted", prefix)}${theme.fg("accent", UPDATE_COMMAND)}`}
+						text={`${title}\n${theme.fg("muted", prefix)}${theme.fg("accent", command)}`}
 						padX={1}
 					/>
 					{rule()}
